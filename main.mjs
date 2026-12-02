@@ -1,9 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import { createCollector, loadConfig, report } from './diag.mjs';
 import { fixture } from './fixture.mjs';
+import { assertNode } from './versions.mjs';
 
 const usage = 'Usage: ./run.sh [fixture|collect|pi-mock|pi-live-mock] [--config FILE] [--network] [--degraded]';
 try {
+  assertNode();
   const argv = process.argv.slice(2);
   const mode = argv[0] && !argv[0].startsWith('--') ? argv.shift() : 'fixture';
   if (!['fixture', 'collect', 'pi-mock', 'pi-live-mock'].includes(mode)) throw Error('invalid mode');

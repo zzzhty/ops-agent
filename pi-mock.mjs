@@ -2,8 +2,10 @@ import { Agent } from '@earendil-works/pi-agent-core';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai/compat';
 import { obj } from '@earendil-works/pi-schema';
 import { toolNames } from './diag.mjs';
+import { assertSdk } from './versions.mjs';
 
 export async function simulate(collect) {
+  assertSdk();
   const tools = toolNames.map(name => ({
     name, label: name, description: 'Read the configured ' + name + ' observation.',
     parameters: obj({}),

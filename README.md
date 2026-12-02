@@ -13,7 +13,9 @@ Pi 模式使用原生 Agent Core 调用相同的五个工具。当前只提供�
 
 ## 使用
 
-需要 Node.js 22.19 或更高版本。合成测试可以在 Linux/macOS 跑；真实采集只支持非 root Linux。
+Node 与 Pi SDK 的版本范围是配置项，写在 config/versions.json，不在代码或 CI 里钉死补丁号。
+默认 Node 为 `>=22.19.0`，三个 SDK 包为 `^1.7.0`；只改本机时写 versions.local.json，例如 `{ "node": ">=24.0.0" }`。
+合成测试可以在 Linux/macOS 跑；真实采集只支持非 root Linux。
 命令和路径按 Debian 系布局预设，不依赖 Docker。以下两份配置都只含通用单元名和示例域名。
 
 ```sh
@@ -22,6 +24,8 @@ npm ci --ignore-scripts --no-audit --no-fund
 npm test
 ./run.sh pi-mock --config config/home.example.json --network --degraded # 完全离线
 ```
+
+改 `config/versions.json` 后执行 `node versions.mjs --apply` 同步 `package.json`。范围超出 lockfile 时再 `npm install --ignore-scripts`。
 
 在 BWH 上先用普通账号复制配置，按实际单元和**无凭据**探测目标调整；不是在生产确认前自动执行：
 
@@ -48,6 +52,6 @@ Magpie 不属于这个账号、总线不可访问或没有对应单元时视为�
 
 - HOME 和 BWH 使用同一采集器，只换配置。正常与降级的合成观察，经 Pi SDK 两轮工具调用后应与直接采集逐项一致。
 - Ubuntu CI 以非 root 用户跑真实系统的无网络采集和 SDK mock；macOS 跑合成模式。
-- CI 用同一 Node 版本分别量五次不含网络的合成采集与 Pi 路径，不能当作 BWH 实测。
+- CI 从 config/versions.json 取 Node 范围，同一次作业内用解析到的同一版本量五次不含网络的合成采集与 Pi 路径，不能当作 BWH 实测。
   BWH 验收需以实际账号用 `/usr/bin/time -f '%e s %M KiB'` 比较两条真实采集命令。
 - 这个阶段只验证采集契约、SDK 和部署边界，不验证真实模型诊断质量，也不切换 HOME 或上线 BWH。

@@ -2,10 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyHttp, createCollector, loadConfig, report, toolNames, validateConfig } from '../diag.mjs';
+import { loadCommitted, mergeVersions, satisfies, validateVersions } from '../versions.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const profile = name => join(root, 'config', name + '.example.json');
@@ -141,4 +142,37 @@ test('real Linux no-network smoke, with and without SDK', {
       assert.deepEqual(o.https, o.dns);
     }
   } finally { rmSync(work, { recursive: true, force: true }); }
+});
+test('toolchain versions are configured ranges, not source pins', () => {
+  const versions = loadCommitted();
+  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const lock = JSON.parse(readFileSync(join(root, 'package-lock.json'), 'utf8'));
+  const ci = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8');
+  assert.equal(pkg.engines.node, versions.node);
+  assert.deepEqual(pkg.dependencies, versions.packages);
+  assert.equal(lock.packages[''].engines.node, versions.node);
+  assert.deepEqual(lock.packages[''].dependencies, versions.packages);
+  for (const spec of [versions.node, ...Object.values(versions.packages)]) assert.match(spec, /^(?:\*|>=|\^|~)/);
+  assert.match(ci, /versions\.mjs --print-node/);
+  assert.doesNotMatch(ci, /node-version:\s*['"][\d.]+['"]/);
+  assert.equal(satisfies('1.7.0', versions.packages['@earendil-works/pi-ai']), true);
+  assert.equal(satisfies('1.6.9', versions.packages['@earendil-works/pi-ai']), false);
+  assert.equal(satisfies('2.0.0', versions.packages['@earendil-works/pi-ai']), false);
+  assert.equal(satisfies('1.7.9', '~1.7.0'), true);
+  assert.equal(satisfies('1.8.0', '~1.7.0'), false);
+  assert.equal(satisfies('0.0.1', '^0.0.1'), true);
+  assert.equal(satisfies('0.0.2', '^0.0.1'), false);
+  assert.equal(satisfies('9.9.9', '*'), true);
+  assert.equal(satisfies(process.versions.node, versions.node), true);
+  for (const name of Object.keys(versions.packages)) {
+    const version = JSON.parse(readFileSync(join(root, 'node_modules', name, 'package.json'), 'utf8')).version;
+    assert.equal(satisfies(version, versions.packages[name]), true, name);
+  }
+  assert.throws(() => validateVersions({ node: '>=22.19.0 && curl', packages: versions.packages }));
+  assert.throws(() => mergeVersions(versions, { packages: { curl: '^1.0.0' } }));
+  assert.equal(mergeVersions(versions, { node: '>=24.0.0' }).node, '>=24.0.0');
+  const printed = spawnSync('node', ['versions.mjs', '--print-node'], { cwd: root, encoding: 'utf8' });
+  assert.equal(printed.status, 0);
+  assert.equal(printed.stdout, versions.node);
+  assert.equal(spawnSync('node', ['versions.mjs', '--nope'], { cwd: root, encoding: 'utf8' }).status, 2);
 });
