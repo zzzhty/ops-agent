@@ -1,0 +1,1 @@
+{"services":[{"label":"ssh","unit":"ssh.service"},{"label":"tailnet","unit":"tailscaled.service"},{"label":"gateway","unit":"magpie.service","scope":"user"}],"network":[{"label":"public_https","url":"https://example.org/","expected":[200]}]}

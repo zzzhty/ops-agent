@@ -1,0 +1,32 @@
+name: Isolated diagnostics
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  diagnostics:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.15.0'
+          package-manager-cache: false
+      - run: sh -n run.sh
+      - name: Prove the default entry works before installing Pi
+        run: ./run.sh >/dev/null
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - name: Compare collector and Pi fixture resource usage
+        if: runner.os == 'Linux'
+        run: |
+          for mode in fixture pi-mock; do
+            for n in 1 2 3 4 5; do
+              /usr/bin/time -f "$mode %e s %M KiB" ./run.sh "$mode" >/dev/null
+            done
+          done
