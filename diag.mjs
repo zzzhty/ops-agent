@@ -2,10 +2,10 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync, statfsSync } from 'node:fs';
 
 export const toolNames = ['resources', 'routing', 'services', 'dns', 'https'];
-const labelOK = /^[a-z][a-z0-9_-]{0,31}$/;
+export const labelOK = /^[a-z][a-z0-9_-]{0,31}$/;
 const unitOK = /^[a-zA-Z0-9][a-zA-Z0-9_.@-]{0,100}\.service$/;
 const missing = (reason) => ({ status: 'missing_data', reason });
-const fixed = (obj, allowed) => obj && typeof obj === 'object' && !Array.isArray(obj)
+export const fixed = (obj, allowed) => obj && typeof obj === 'object' && !Array.isArray(obj)
   && Object.keys(obj).every(k => allowed.includes(k));
 
 export function loadConfig(path) {
@@ -144,5 +144,5 @@ export function createCollector(config, { network = false, run = command, readMe
 }
 
 export function report(collect) {
-  return { schema_version: 1, observations: Object.fromEntries(toolNames.map(name => [name, collect(name)])) };
+  return { observations: Object.fromEntries(toolNames.map(name => [name, collect(name)])) };
 }

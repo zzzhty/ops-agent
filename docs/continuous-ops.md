@@ -1,0 +1,171 @@
+# 外部信号、调查与多主机运维
+
+`watch` 继续负责采集、判定和通知。外部信号接收、发布、Pi Durable 调查、维护窗口、摘要和修复都由巡检配置按需启用。凭据文件和手册等相对路径以巡检配置文件所在的目录为基准。时间戳使用 Unix 毫秒。
+
+## 接收外部信号
+
+接收端用独立的 `profile` 和 `state_dir` 运行 `watch`。可以复制巡检样例，使用有效的 `collector` 和空的 `rules`，再加入以下配置。
+
+```json
+{
+  "receiver": {
+    "port": 9082,
+    "sources": [
+      {
+        "id": "bwh",
+        "token_file": "bwh.token",
+        "hosts": ["bwh"],
+        "kinds": ["heartbeat", "report"],
+        "heartbeat_timeout_seconds": 90
+      },
+      {
+        "id": "alerts",
+        "token_file": "alerts.token",
+        "hosts": ["bwh"],
+        "kinds": ["alert", "result", "change"]
+      }
+    ]
+  }
+}
+```
+
+`bind` 默认是 `127.0.0.1`，也支持 `::1`。跨主机时，由接收端的反向代理在 HTTPS 上转发该路径。每个来源使用独立、高熵的令牌和单独的凭据文件。文件由运行账号拥有，权限可设为 `0600`。配置变更后重启对应的 `watch`。
+
+发送 `POST /signals/SOURCE`，使用 `Authorization: Bearer TOKEN` 和 `Content-Type: application/json`。共同字段为 `id`、`kind`、`host`、`observed_at`。`id` 在同一来源内唯一，允许字母、数字、连字符和下划线，最长 96 字符。主机、检查项和对象使用标签。每个请求最多 64 KiB。
+
+| `kind` | 其他字段和作用 |
+| --- | --- |
+| `alert` | `check`、`target`、`status`、`code`。`firing` 需要 `severity`，可取 `info`、`warning` 或 `critical`。`resolved` 省略 `severity`。`code` 使用简短标签。 |
+| `heartbeat` | 按来源和主机记录心跳。超过 `heartbeat_timeout_seconds` 开启 `host.heartbeat` 事件。收到有效新心跳后关闭该事件。 |
+| `report` | `findings` 数组。每条包含 `check`、`target`、`assessment` 和 `observation`。异常条目还包含 `severity`。本项目的发布端生成这类信号。 |
+| `result` | `investigation_id`、`outcome`（`success`、`failure`、`unknown`）和 `reference`。仅推进匹配该主机及指定来源的有效等待。 |
+| `change` | `service`、`change`（`deploy`、`rollback`、`config`）和 `reference`。用于服务关系和变更报告。 |
+
+告警示例。恢复时使用新的 `id` 和新的观测时间，其余关联字段保持一致。
+
+```json
+{
+  "id": "alert-8472",
+  "kind": "alert",
+  "host": "bwh",
+  "observed_at": 1796266800000,
+  "check": "services",
+  "target": "ssh",
+  "status": "firing",
+  "severity": "critical",
+  "code": "unit_failed"
+}
+```
+
+HTTP `202` 表示收到信号，`200` 表示重复，`409` 表示投递 ID 已对应另一份内容。凭据或授权范围不符返回 `401` 或 `403`。观测时间可比接收端时钟快 30 秒，历史信号受 `retention_days` 限制，超出范围返回 `422`。应保持源端时钟同步。旧观测可留作接收记录，只有较新的观测才推进同一主机、来源、检查项和对象的状态。外部投递的通知带有 `source`，`profile` 是发生事件的主机。
+
+在被观测主机的巡检配置中启用发布，令牌与接收端对应来源相同。发布周期应短于心跳超时。发布端定时发送心跳及最近成功巡检的判定。主机恢复连通后，服务事件仍需收到各自的恢复观测。
+
+```json
+{
+  "publisher": {
+    "url": "https://ops-hub.example.org/signals/bwh",
+    "token_file": "publisher.token",
+    "interval_seconds": 30
+  }
+}
+```
+
+`status` 的 `hosts` 显示心跳观测及接收时间。`events` 可查询失联与各项检查事件，`workers` 保存接收端和发布端最近状态。
+
+## 调查与补采
+
+安装项目锁定的依赖后，在需要调查的 `watch` 配置中加入 `investigation`。从本机安装的 Pi 模型目录选取支持 API key 的提供商和模型，`key_file` 使用与令牌文件相同的权限要求。以下为配置示例。
+
+```json
+{
+  "investigation": {
+    "provider": "anthropic",
+    "model": "claude-haiku-4-5",
+    "key_file": "model.token",
+    "auto": ["opened", "escalated", "evidence_changed"],
+    "cooldown_seconds": 300,
+    "timeout_seconds": 60,
+    "model_calls_per_request": 4,
+    "model_calls_per_day": 32
+  }
+}
+```
+
+`auto` 可留空以接受人工请求，也可加入 `resolved`。有意义的状态、匹配条件或原因变化才会按配置安排追查。每个事件的自动调查受冷却时间限制。调查按队列执行，每次实际模型请求及重试计入限额，每日额度按 UTC 计算。配置的模型服务会收到事件证据、匹配的手册内容和操作者的问题。模型错误记在调查上，事件与原始通知继续处理。
+
+```sh
+./run.sh ops ask --config config/watch.local.json --event 17 --request impact-17 \
+  --question '当前影响和证据是什么？' --refresh
+./run.sh ops investigation --config config/watch.local.json --investigation 5
+```
+
+同一事件、同一请求 ID 和相同参数复用调查。恢复时使用原 Pi 会话及请求 ID。`--refresh` 为本机事件提交独立补采，远端事件等待原来源的下一次观测。报告保留各自的 `observed_at`。对结论的引用逐条校验，缺乏有效观测时可得出 `inconclusive`。
+
+可在首次模型调用前用 `--wait observation|result|operator` 等待输入，默认等待 60 秒，用 `--wait-seconds` 调整。等待 `result` 时同时指定 `--source SOURCE`，发送方使用调查 ID 提交 `result`。调查进行中，Pi 的只读工具也可以在原会话内停驻，等待指定来源、补采或操作者答复。查询调查可查看等待的问题、来源和期限。首次有效输入推进等待，重复或逾期输入不会二次推进。
+
+```sh
+./run.sh ops answer --config config/watch.local.json --investigation 5 --text '已核实主机连通'
+./run.sh ops cancel --config config/watch.local.json --investigation 5
+```
+
+Pi Durable 将会话、模型调用和只读工具检查点保存在 `state_dir/investigations/ID.sqlite`。`ops.sqlite` 保存事件、额度、输入和调查结论。升级验证时停止对应的 `watch` 后复制整个状态目录，使用指向副本的配置校验已结事件、等待和会话恢复。保留原目录用于回退。已关联调查或修复的事件、会话和审计目前保留，`retention_days` 仍用于普通巡检历史、外部接收记录、摘要及无相关任务的已结事件。
+
+## 通知、手册及复盘
+
+可用 `maintenance` 为特定主机、检查项或对象静默通知。窗口内仍采集并更新事件，通知记录标为 `suppressed`。确认通知后停止对该通知的后续提醒，事件和投递回执保留原状态。`digest_seconds` 控制持久化摘要周期，摘要包含新近记录的变化、通知状态和未结事件数。
+
+```json
+{
+  "digest_seconds": 3600,
+  "maintenance": [
+    { "scope": { "host": "bwh", "check": "services" }, "starts_at": 1796266800000, "ends_at": 1796270400000 }
+  ],
+  "runbooks": [
+    { "id": "ssh", "scope": { "host": "bwh", "check": "services", "target": "ssh" }, "file": "ssh-runbook.md" }
+  ],
+  "topology": [
+    { "id": "ssh", "scope": { "host": "bwh", "check": "services", "target": "ssh" }, "depends_on": ["auth"] },
+    { "id": "auth", "scope": { "host": "hub", "check": "services", "target": "auth" }, "depends_on": [] }
+  ]
+}
+```
+
+调查可读取匹配 `scope` 的手册，以及同主机、来源、检查项和对象的已结事件。复盘使用配置指定的服务关系和带来源引用的变更。为服务配置 `scope.host` 以关联该服务的变更记录。
+
+```sh
+./run.sh ops ack --config config/watch.local.json --delivery DELIVERY_ID
+./run.sh ops digest --config config/watch.local.json
+./run.sh ops report --config config/watch.local.json --event 17
+./run.sh ops report --config config/watch.local.json
+```
+
+## 审批修复与独立复查
+
+`actions` 为空时不执行修复。每个动作绑定本机的一条检测规则，以巡检账号运行绝对路径下的程序和固定参数。将示例服务和命令换成该账号已获授权的实际目标。
+
+```json
+{
+  "actions": [
+    {
+      "id": "restart-worker",
+      "check": "services",
+      "target": "worker",
+      "executable": "/usr/bin/systemctl",
+      "args": ["--user", "restart", "example-worker.service"],
+      "timeout_seconds": 20,
+      "approval_seconds": 300
+    }
+  ]
+}
+```
+
+先提出计划并检查输出中的主机、程序、参数、验证规则和截止时间，再用返回的修复 ID 审批。
+
+```sh
+./run.sh ops propose --config config/watch.local.json --event 17 --action restart-worker --request restart-17
+./run.sh ops approve --config config/watch.local.json --repair 7
+./run.sh ops repair --config config/watch.local.json --repair 7
+```
+
+启动前校验计划、事件当前证据和审批期限。变更或过期后用新的请求重新提交审批。相同请求 ID 可查询原修复记录。成功执行后，助手安排新的采集，用原检查规则核验结果，审计包含此次采集 ID 和证据时间。进程中断或命令结果不明确时，修复记录保留 `unknown`。用 `ops verify --repair 7 --config config/watch.local.json` 发起只读复查，根据观测决定是否另行提交和审批。调查工具和外部入口均沿用只读及类型化输入的接口。

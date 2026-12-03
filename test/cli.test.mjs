@@ -21,6 +21,7 @@ const obs = (mode, name, flags = []) => cli([mode, '--config', profile(name), ..
 
 test('default collector executes without loading Pi and does not probe network', () => {
   const r = cli([]);
+  assert.deepEqual(Object.keys(r), ['observations']);
   assert.deepEqual(Object.keys(r.observations), toolNames);
   assert.equal(r.observations.dns.reason, 'network_disabled');
   assert.equal(r.observations.https.reason, 'network_disabled');
@@ -30,6 +31,7 @@ for (const name of ['home', 'bwh']) {
     const flags = ['--config', profile(name), '--network'];
     const expected = cli(['fixture', ...flags]);
     const agent = cli(['pi-mock', ...flags]);
+    assert.deepEqual(Object.keys(agent), ['model', 'rounds', 'observations']);
     assert.equal(agent.rounds, 2);
     assert.equal(agent.model, 'offline-mock');
     assert.deepEqual(agent.observations, expected.observations);

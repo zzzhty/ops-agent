@@ -1,0 +1,33 @@
+{
+  "profile": "bwh",
+  "collector": "bwh.example.json",
+  "state_dir": "../.ops-state/bwh",
+  "interval_seconds": 300,
+  "missed_runs": "latest",
+  "retention_days": 30,
+  "network": false,
+  "rules": [
+    {
+      "check": "services",
+      "target": "ssh",
+      "failures": [
+        { "field": "active", "in": ["inactive"], "severity": "warning" },
+        { "field": "active", "in": ["failed"], "severity": "critical" }
+      ],
+      "recovery": [{ "field": "active", "in": ["active"] }]
+    },
+    {
+      "check": "resources",
+      "target": "root",
+      "failures": [{ "field": "available_bytes", "below": 1073741824, "severity": "warning" }],
+      "recovery": [{ "field": "available_bytes", "at_least": 2147483648 }]
+    },
+    {
+      "check": "https",
+      "target": "public_https",
+      "failures": [{ "field": "status", "in": ["transport_error", "http_error"], "severity": "warning" }],
+      "recovery": [{ "field": "status", "in": ["ok"] }]
+    }
+  ],
+  "notifications": { "mode": "monitor" }
+}

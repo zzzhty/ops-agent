@@ -1,8 +1,10 @@
 {
   "node": ">=22.19.0",
   "packages": {
+    "@earendil-works/chord": "~1.7.0",
     "@earendil-works/pi-agent-core": "^1.7.0",
     "@earendil-works/pi-ai": "^1.7.0",
+    "@earendil-works/pi-durable": "~1.7.0",
     "@earendil-works/pi-schema": "^1.7.0"
   }
 }

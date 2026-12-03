@@ -5,7 +5,8 @@ const fixed = (obj, allowed) => obj && typeof obj === 'object' && !Array.isArray
   && Object.keys(obj).every(k => allowed.includes(k));
 const rangeOK = /^(?:\*|(?:\^|~|>=)?\d+\.\d+\.\d+)$/;
 const triple = /^(\d+)\.(\d+)\.(\d+)$/;
-export const packageNames = ['@earendil-works/pi-agent-core', '@earendil-works/pi-ai', '@earendil-works/pi-schema'];
+export const packageNames = ['@earendil-works/chord', '@earendil-works/pi-agent-core', '@earendil-works/pi-ai',
+  '@earendil-works/pi-durable', '@earendil-works/pi-schema'];
 
 const parse = (v) => {
   const m = triple.exec(v);
@@ -83,9 +84,9 @@ export function installedVersion(name) {
   }
 }
 
-export function assertSdk() {
+export function assertSdk(names = packageNames) {
   const versions = loadVersions();
-  for (const name of packageNames) {
+  for (const name of names) {
     if (!satisfies(installedVersion(name), versions.packages[name]))
       throw Error(name + ' is outside the configured range');
   }

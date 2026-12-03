@@ -5,7 +5,7 @@ import { toolNames } from './diag.mjs';
 import { assertSdk } from './versions.mjs';
 
 export async function simulate(collect) {
-  assertSdk();
+  assertSdk(['@earendil-works/pi-agent-core', '@earendil-works/pi-ai', '@earendil-works/pi-schema']);
   const tools = toolNames.map(name => ({
     name, label: name, description: 'Read the configured ' + name + ' observation.',
     parameters: obj({}),
@@ -40,6 +40,6 @@ export async function simulate(collect) {
       || final?.role !== 'assistant' || final.stopReason !== 'stop'
       || !toolNames.every(name => results.some(r => r.toolName === name)))
     throw Error('mock loop did not complete correctly');
-  return { schema_version: 1, model: 'offline-mock', rounds: calls,
+  return { model: 'offline-mock', rounds: calls,
     observations: Object.fromEntries(results.map(r => [r.toolName, JSON.parse(r.content[0].text)])) };
 }
