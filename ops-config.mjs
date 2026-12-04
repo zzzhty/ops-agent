@@ -57,13 +57,15 @@ function receiverConfig(receiver, dir) {
   if (receiver === undefined) return null;
   if (!fixed(receiver, ['bind', 'port', 'sources']) || !['127.0.0.1', '::1'].includes(receiver.bind ?? '127.0.0.1')
       || !isInteger(receiver.port, 1, 65535) || !list(receiver.sources, source =>
-        fixed(source, ['id', 'token_file', 'hosts', 'kinds', 'heartbeat_timeout_seconds'])
+        fixed(source, ['id', 'token_file', 'hosts', 'kinds', 'heartbeat_timeout_seconds', 'report_timeout_seconds'])
         && isLabel(source.id) && source.id !== 'local' && path(source.token_file)
         && list(source.hosts, isLabel) && source.hosts.length > 0 && unique(source.hosts)
         && list(source.kinds, kind => signalKinds.includes(kind), signalKinds.length)
         && source.kinds.length > 0 && unique(source.kinds)
         && (source.heartbeat_timeout_seconds === undefined
-          || (source.kinds.includes('heartbeat') && isInteger(source.heartbeat_timeout_seconds, 2, 86400))))
+          || (source.kinds.includes('heartbeat') && isInteger(source.heartbeat_timeout_seconds, 2, 86400)))
+        && (source.report_timeout_seconds === undefined
+          || (source.kinds.includes('report') && isInteger(source.report_timeout_seconds, 2, 31536000))))
       || !receiver.sources.length || !unique(receiver.sources.map(source => source.id)))
     throw Error('invalid receiver configuration');
   return { ...receiver, bind: receiver.bind ?? '127.0.0.1', sources: receiver.sources.map(source => ({

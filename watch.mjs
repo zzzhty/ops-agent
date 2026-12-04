@@ -104,7 +104,10 @@ async function deliveryLoop(store, config, signal) {
 async function operationsLoop(store, config, signal) {
   while (!signal.aborted) {
     const now = Date.now();
-    if (config.receiver) store.checkHeartbeats(now);
+    if (config.receiver) {
+      store.checkHeartbeats(now);
+      store.checkReports(now);
+    }
     if (config.digest_seconds) store.makeDigest(now);
     if (config.investigation) pollWaiting(store, now);
     await pause(350, signal);
