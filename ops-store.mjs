@@ -33,6 +33,10 @@ export class OpsStore extends WatchStore {
         host TEXT NOT NULL, source TEXT NOT NULL, expected_since INTEGER NOT NULL,
         last_seen_at INTEGER, last_received_at INTEGER, PRIMARY KEY (host, source)
       );
+      CREATE TABLE IF NOT EXISTS report_hosts (
+        host TEXT NOT NULL, source TEXT NOT NULL, expected_since INTEGER NOT NULL,
+        last_seen_at INTEGER, last_received_at INTEGER, PRIMARY KEY (host, source)
+      );
       CREATE TABLE IF NOT EXISTS digests (
         period_end INTEGER PRIMARY KEY, period_start INTEGER NOT NULL, report TEXT NOT NULL
       );
@@ -89,8 +93,11 @@ export class OpsStore extends WatchStore {
       const prior = this.get('SELECT payload FROM signals WHERE source = ? AND id = ?', source.id, id);
       if (prior) return prior.payload === payload ? 'duplicate' : 'conflict';
       if (now - at > this.config.retention_days * DAY || at > now + 30000) return 'outside_window';
+      // Seed from retained pre-upgrade reports before inserting the new signal.
+      if (kind === 'report' && source.report_timeout_seconds) this.ensureReportHost(host, source.id, now);
       this.run('INSERT INTO signals VALUES (?, ?, ?, ?, ?, ?, ?)', source.id, id, kind, host, at, now, payload);
       if (kind === 'heartbeat') this.heartbeat(source, packet, now);
+      if (kind === 'report' && source.report_timeout_seconds) this.reportReceived(source, packet, now);
       if (kind === 'alert' || kind === 'report') {
         const findings = kind === 'report' ? packet.findings : [packet];
         for (const finding of findings) {
@@ -150,6 +157,52 @@ export class OpsStore extends WatchStore {
     });
   }
 
+  ensureReportHost(host, source, now) {
+    const row = this.get('SELECT * FROM report_hosts WHERE host = ? AND source = ?', host, source);
+    if (row) return row;
+    const previous = this.get(`SELECT observed_at, received_at FROM signals
+      WHERE host = ? AND source = ? AND kind = 'report'
+      ORDER BY observed_at DESC, received_at ASC, id LIMIT 1`, host, source);
+    this.run('INSERT INTO report_hosts VALUES (?, ?, ?, ?, ?)', host, source, now,
+      previous?.observed_at ?? null, previous?.received_at ?? null);
+    return this.get('SELECT * FROM report_hosts WHERE host = ? AND source = ?', host, source);
+  }
+
+  reportReceived(source, { id, host, observed_at: at }, now) {
+    const advanced = this.run(`UPDATE report_hosts SET last_seen_at = ?, last_received_at = ?
+      WHERE host = ? AND source = ? AND (last_seen_at IS NULL OR last_seen_at < ?)`,
+    at, now, host, source.id, at).changes;
+    if (!advanced || now - at >= source.report_timeout_seconds * 1000) return;
+    // Recovery is a receiver-side observation of freshness, not a service finding.
+    this.recordEvidence(0, now, { check: 'host', target: 'report', assessment: 'healthy',
+      observation: { status: 'ok', reason: 'report_received', report_at: at },
+      signal: { source: source.id, id, kind: 'report', received_at: now },
+    }, { host, source: source.id });
+  }
+
+  checkReports(now) {
+    const sources = this.config.receiver?.sources.filter(source => source.report_timeout_seconds) ?? [];
+    if (!sources.length) return;
+    this.transaction(() => {
+      for (const { id, hosts, report_timeout_seconds: seconds } of sources) {
+        for (const host of hosts) {
+          const row = this.ensureReportHost(host, id, now);
+          const last = row.last_seen_at === null ? row.expected_since : Math.min(row.last_seen_at, row.last_received_at);
+          if (now - last < seconds * 1000) continue;
+          const evidence = { check: 'host', target: 'report', assessment: 'failure', severity: 'warning',
+            observation: { status: 'missing_data', reason: row.last_seen_at === null ? 'report_missing' : 'report_overdue',
+              report_at: row.last_seen_at },
+          };
+          const open = this.get(`SELECT * FROM events WHERE state = 'open' AND host = ? AND source = ?
+            AND check_name = 'host' AND target = 'report'`, host, id);
+          if (!open || JSON.parse(open.evidence).observation.report_at !== row.last_seen_at)
+            this.recordEvidence(0, now, evidence, { host, source: id });
+          else this.maybeRemind(open, open.severity, now, evidence, now);
+        }
+      }
+    });
+  }
+
   acknowledge(id, now) {
     const delivery = this.get(`UPDATE deliveries SET acknowledged_at = coalesce(acknowledged_at, ?)
       WHERE id = ? RETURNING id, event_id, status, acknowledged_at`, now, id);
@@ -189,6 +242,8 @@ export class OpsStore extends WatchStore {
     if (!this.hasOpsState()) return result;
     const countByStatus = table => this.all('SELECT status, count(*) AS count FROM ' + table + ' GROUP BY status');
     return { ...result, hosts: this.all('SELECT * FROM heartbeat_hosts ORDER BY host, source'),
+      reports: this.get("SELECT 1 FROM sqlite_master WHERE name = 'report_hosts' AND type = 'table'")
+        ? this.all('SELECT * FROM report_hosts ORDER BY host, source') : [],
       investigations: countByStatus('investigations'), repairs: countByStatus('repairs'),
       workers: this.all('SELECT * FROM worker_status ORDER BY name'), digest: this.digest()?.period_end ?? null };
   }
