@@ -99,12 +99,16 @@ HTTP 2xx 确认投递。HTTP 408、服务端错误、传输失败或进程在回
 替换绝对路径，再用 `systemctl --user daemon-reload` 和 `systemctl --user enable --now ops-agent-watch.service`。
 由宿主的用户服务管理器启动和重启进程，开机启动取决于该账号的 user manager 配置。
 
+`run.sh` 先用调用时的 `PATH` 找到 `node`，再清空环境。用户服务管理器不读 shell 配置，
+单元里的 `PATH` 必须能找到实际的 Node。仓库里的单元文件是 `systemd/ops-agent-watch.service`。
+
 ```ini
 [Unit]
 Description=Ops Agent host watch
 
 [Service]
-ExecStart=/absolute/path/ops-agent/run.sh watch --config /absolute/path/watch.local.json
+Environment=PATH=%h/.local/share/fnm/aliases/default/bin:%h/.local/bin:/usr/bin:/bin
+ExecStart=%h/Projects/ops-agent/run.sh watch --config %h/Projects/ops-agent/config/watch.local.json
 Restart=on-failure
 RestartSec=2s
 

@@ -1,0 +1,12 @@
+[Unit]
+Description=Ops Agent host watch
+
+[Service]
+# run.sh 先从这里找到 node，再清空环境。用户服务管理器不会读 shell 配置。
+Environment=PATH=%h/.local/share/fnm/aliases/default/bin:%h/.local/bin:/usr/bin:/bin
+ExecStart=%h/Projects/ops-agent/run.sh watch --config %h/Projects/ops-agent/config/watch.local.json
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=default.target
