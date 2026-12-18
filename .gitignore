@@ -1,0 +1,11 @@
+node_modules/
+*.local.json
+.env*
+/.ops-state/
+*.token
+*.key
+*.pem
+*.sqlite*
+*.db
+*.db-wal
+*.db-shm
